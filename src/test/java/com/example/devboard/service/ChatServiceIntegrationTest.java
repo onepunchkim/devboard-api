@@ -1,9 +1,10 @@
-
 package com.example.devboard.service;
 
 import com.example.devboard.entity.ChatMessage;
 import com.example.devboard.entity.ChatRoom;
 import com.example.devboard.entity.Member;
+import com.example.devboard.exception.BusinessException;
+import com.example.devboard.exception.ErrorCode;
 import com.example.devboard.repository.ChatMessageRepository;
 import com.example.devboard.repository.ChatRoomMemberRepository;
 import com.example.devboard.repository.ChatRoomRepository;
@@ -14,6 +15,7 @@ import org.junit.jupiter.api.Test;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
@@ -146,12 +148,25 @@ class ChatServiceIntegrationTest {
     @Test
     void createOrGetRoomRejectsMissingMember() {
 
-        assertThrows(
-                IllegalArgumentException.class,
+        // 존재하지 않는 상대 회원으로 채팅방 생성 시 예외 검증
+        BusinessException exception = assertThrows(
+                BusinessException.class,
                 () -> chatService.createOrGetRoom(
                         memberA.getId(),
                         Long.MAX_VALUE
                 )
+        );
+
+        // 정확한 비즈니스 오류 코드인지 확인
+        assertEquals(
+                ErrorCode.MEMBER_NOT_FOUND,
+                exception.getErrorCode()
+        );
+
+        // HTTP 상태 코드 검증
+        assertEquals(
+                HttpStatus.NOT_FOUND,
+                exception.getErrorCode().getStatus()
         );
     }
 
@@ -224,14 +239,22 @@ class ChatServiceIntegrationTest {
     @Test
     void validateRoomMemberRejectsOutsider() {
 
+        // given: 두 회원 사이의 채팅방 생성
         ChatRoom room = createRoom();
 
-        assertThrows(
-                IllegalArgumentException.class,
+        // when: 비참여 회원이 채팅방에 접근
+        BusinessException exception = assertThrows(
+                BusinessException.class,
                 () -> chatService.validateRoomMember(
                         room.getId(),
                         outsider.getId()
                 )
+        );
+
+        // then: 채팅방 접근 권한 오류인지 확인
+        assertEquals(
+                ErrorCode.CHAT_ROOM_ACCESS_DENIED,
+                exception.getErrorCode()
         );
     }
 
@@ -279,15 +302,23 @@ class ChatServiceIntegrationTest {
     @Test
     void sendMessageRejectsOutsider() {
 
+        // given: 두 회원 사이의 채팅방 생성
         ChatRoom room = createRoom();
 
-        assertThrows(
-                IllegalArgumentException.class,
+        // when: 비참여 회원이 메시지 전송 시도
+        BusinessException exception = assertThrows(
+                BusinessException.class,
                 () -> chatService.sendMessage(
                         room.getId(),
                         outsider.getId(),
                         "접근 시도"
                 )
+        );
+
+        // then: 채팅방 접근 권한 오류인지 확인
+        assertEquals(
+                ErrorCode.CHAT_ROOM_ACCESS_DENIED,
+                exception.getErrorCode()
         );
 
         // 메시지가 저장되지 않았는지 확인
@@ -464,16 +495,24 @@ class ChatServiceIntegrationTest {
     @Test
     void getMessagesRejectsOutsider() {
 
+        // given: 두 회원 사이의 채팅방 생성
         ChatRoom room = createRoom();
 
-        assertThrows(
-                IllegalArgumentException.class,
+        // when: 비참여 회원이 채팅 기록 조회 시도
+        BusinessException exception = assertThrows(
+                BusinessException.class,
                 () -> chatService.getMessages(
                         room.getId(),
                         outsider.getId(),
                         0,
                         10
                 )
+        );
+
+        // then: 채팅방 접근 권한 오류인지 확인
+        assertEquals(
+                ErrorCode.CHAT_ROOM_ACCESS_DENIED,
+                exception.getErrorCode()
         );
     }
 }

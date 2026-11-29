@@ -67,8 +67,9 @@ public class ChatWebSocketController {
             Principal principal
     ) {
 
-        // WebSocket 연결 시 인증된 회원 정보만 사용
+        // 인증된 WebSocket 사용자만 메시지를 전송할 수 있다.
         if (!(principal instanceof Authentication authentication)
+                || !authentication.isAuthenticated()
                 || !(authentication.getDetails() instanceof Long memberId)) {
 
             throw new IllegalArgumentException(

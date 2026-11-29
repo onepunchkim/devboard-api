@@ -5,6 +5,8 @@ import com.example.devboard.entity.ChatMessage.MessageType;
 import com.example.devboard.entity.ChatRoom;
 import com.example.devboard.entity.ChatRoomMember;
 import com.example.devboard.entity.Member;
+import com.example.devboard.exception.BusinessException;
+import com.example.devboard.exception.ErrorCode;
 import com.example.devboard.repository.ChatMessageRepository;
 import com.example.devboard.repository.ChatRoomMemberRepository;
 import com.example.devboard.repository.ChatRoomRepository;
@@ -56,10 +58,11 @@ public class ChatService {
                         new IllegalArgumentException("로그인 회원을 찾을 수 없습니다.")
                 );
 
+        // 상대 회원 조회 및 회원 존재 여부 검증
         Member targetMember = memberRepository.findById(targetMemberId)
-                .orElseThrow(() ->
-                        new IllegalArgumentException("상대 회원을 찾을 수 없습니다.")
-                );
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.MEMBER_NOT_FOUND
+                ));
 
         // 회원 ID 순서대로 기존 채팅방을 찾는다.
         Long lowId = Math.min(currentMemberId, targetMemberId);
@@ -127,13 +130,12 @@ public class ChatService {
 
     // 특정 회원이 채팅방 참여자인지 검증한다.
     public ChatRoomMember validateRoomMember(Long roomId, Long memberId) {
+        // 채팅방에 참여하지 않은 회원의 접근 차단
         return chatRoomMemberRepository
                 .findByChatRoom_IdAndMember_Id(roomId, memberId)
-                .orElseThrow(() ->
-                        new IllegalArgumentException(
-                                "해당 채팅방에 접근할 권한이 없습니다."
-                        )
-                );
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.CHAT_ROOM_ACCESS_DENIED
+                ));
     }
 
     // 기존 텍스트 메시지를 저장한다.

@@ -58,7 +58,7 @@ public enum ErrorCode {
             "게시글을 찾을 수 없습니다."
     ),
 
-    // 게시글 작성자가 아닌 사용자가 수정 또는 삭제를 시도한 경우
+    // 게시글 작성자가 아닌 사용자가 수정 또는 삭제하는 경우
     POST_ACCESS_DENIED(
             HttpStatus.FORBIDDEN,
             "POST_ACCESS_DENIED",
@@ -69,14 +69,14 @@ public enum ErrorCode {
     // 4. 페이지 및 정렬 관련 오류
     // =====================================================
 
-    // 페이지 번호 또는 페이지 크기가 허용 범위를 벗어난 경우
+    // 페이지 번호 또는 크기가 허용 범위를 벗어난 경우
     INVALID_PAGE(
             HttpStatus.BAD_REQUEST,
             "INVALID_PAGE",
             "페이지 번호 또는 페이지 크기가 올바르지 않습니다."
     ),
 
-    // 지원하지 않는 게시글 정렬 조건을 요청한 경우
+    // 지원하지 않는 정렬 조건을 요청한 경우
     INVALID_SORT(
             HttpStatus.BAD_REQUEST,
             "INVALID_SORT",
@@ -87,14 +87,14 @@ public enum ErrorCode {
     // 5. 좋아요 관련 오류
     // =====================================================
 
-    // 동일한 회원이 같은 게시글에 중복으로 좋아요를 등록한 경우
+    // 동일한 게시글에 중복으로 좋아요를 등록한 경우
     LIKE_ALREADY_EXISTS(
             HttpStatus.CONFLICT,
             "LIKE_ALREADY_EXISTS",
             "이미 좋아요를 누른 게시글입니다."
     ),
 
-    // 좋아요 취소 요청 시 해당 회원의 좋아요 기록이 없는 경우
+    // 좋아요 취소 시 해당 회원의 좋아요 기록이 없는 경우
     LIKE_NOT_FOUND(
             HttpStatus.NOT_FOUND,
             "LIKE_NOT_FOUND",
@@ -102,7 +102,7 @@ public enum ErrorCode {
     ),
 
     // =====================================================
-    // 6. 댓글 관련 오류 (신규 추가)
+    // 6. 댓글 관련 오류
     // =====================================================
 
     // 요청한 댓글이 존재하지 않는 경우
@@ -112,11 +112,57 @@ public enum ErrorCode {
             "댓글을 찾을 수 없습니다."
     ),
 
-    // 댓글 작성자가 아닌 사용자가 수정 또는 삭제를 시도한 경우
+    // 댓글 작성자가 아닌 사용자가 수정 또는 삭제하는 경우
     COMMENT_ACCESS_DENIED(
             HttpStatus.FORBIDDEN,
             "COMMENT_ACCESS_DENIED",
             "댓글 작성자만 수정하거나 삭제할 수 있습니다."
+    ),
+
+    // =====================================================
+    // 7. 채팅 관련 오류 (신규 추가)
+    // =====================================================
+
+    // 자기 자신과 채팅방을 생성하려는 경우
+    CHAT_SELF_NOT_ALLOWED(
+            HttpStatus.BAD_REQUEST,
+            "CHAT_SELF_NOT_ALLOWED",
+            "자기 자신과의 채팅방은 만들 수 없습니다."
+    ),
+
+    // 요청한 채팅방이 존재하지 않는 경우
+    CHAT_ROOM_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "CHAT_ROOM_NOT_FOUND",
+            "채팅방을 찾을 수 없습니다."
+    ),
+
+    // 채팅방에 참여하지 않은 회원이 접근하는 경우
+    CHAT_ROOM_ACCESS_DENIED(
+            HttpStatus.FORBIDDEN,
+            "CHAT_ROOM_ACCESS_DENIED",
+            "해당 채팅방에 접근할 권한이 없습니다."
+    ),
+
+    // 메시지가 비어 있거나 허용 길이를 초과한 경우
+    INVALID_CHAT_MESSAGE(
+            HttpStatus.BAD_REQUEST,
+            "INVALID_CHAT_MESSAGE",
+            "메시지 내용이 올바르지 않습니다."
+    ),
+
+    // 이미지 파일 또는 이미지 경로가 올바르지 않은 경우
+    INVALID_CHAT_IMAGE(
+            HttpStatus.BAD_REQUEST,
+            "INVALID_CHAT_IMAGE",
+            "사진 파일 또는 경로가 올바르지 않습니다."
+    ),
+
+    // 이미지가 존재하지 않거나 해당 채팅방에 속하지 않는 경우
+    CHAT_IMAGE_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "CHAT_IMAGE_NOT_FOUND",
+            "사진을 찾을 수 없습니다."
     );
 
     // =====================================================
