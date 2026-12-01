@@ -1,12 +1,16 @@
 package com.example.devboard.service;
 
+import com.example.devboard.exception.BusinessException;
+import com.example.devboard.exception.ErrorCode;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -115,8 +119,7 @@ class ChatImageServiceTest {
 
     @Test
     void uploadRejectsNullFile() {
-        assertThrows(
-                IllegalArgumentException.class,
+        assertError(ErrorCode.INVALID_CHAT_IMAGE,
                 () -> chatImageService.upload(null)
         );
     }
@@ -126,8 +129,7 @@ class ChatImageServiceTest {
         MockMultipartFile file =
                 createFile("empty.jpg", new byte[0]);
 
-        assertThrows(
-                IllegalArgumentException.class,
+        assertError(ErrorCode.INVALID_CHAT_IMAGE,
                 () -> chatImageService.upload(file)
         );
     }
@@ -139,8 +141,7 @@ class ChatImageServiceTest {
         MockMultipartFile file =
                 createFile("large.jpg", largeContent);
 
-        assertThrows(
-                IllegalArgumentException.class,
+        assertError(ErrorCode.INVALID_CHAT_IMAGE,
                 () -> chatImageService.upload(file)
         );
     }
@@ -150,8 +151,7 @@ class ChatImageServiceTest {
         MockMultipartFile file =
                 createFile(null, JPEG_HEADER);
 
-        assertThrows(
-                IllegalArgumentException.class,
+        assertError(ErrorCode.INVALID_CHAT_IMAGE,
                 () -> chatImageService.upload(file)
         );
     }
@@ -161,8 +161,7 @@ class ChatImageServiceTest {
         MockMultipartFile file =
                 createFile("test", JPEG_HEADER);
 
-        assertThrows(
-                IllegalArgumentException.class,
+        assertError(ErrorCode.INVALID_CHAT_IMAGE,
                 () -> chatImageService.upload(file)
         );
     }
@@ -172,8 +171,7 @@ class ChatImageServiceTest {
         MockMultipartFile file =
                 createFile("test.gif", JPEG_HEADER);
 
-        assertThrows(
-                IllegalArgumentException.class,
+        assertError(ErrorCode.INVALID_CHAT_IMAGE,
                 () -> chatImageService.upload(file)
         );
     }
@@ -184,8 +182,7 @@ class ChatImageServiceTest {
         MockMultipartFile file =
                 createFile("test.jpg", PNG_HEADER);
 
-        assertThrows(
-                IllegalArgumentException.class,
+        assertError(ErrorCode.INVALID_CHAT_IMAGE,
                 () -> chatImageService.upload(file)
         );
     }
@@ -197,8 +194,7 @@ class ChatImageServiceTest {
                         0x01, 0x02, 0x03, 0x04
                 });
 
-        assertThrows(
-                IllegalArgumentException.class,
+        assertError(ErrorCode.INVALID_CHAT_IMAGE,
                 () -> chatImageService.upload(file)
         );
     }
@@ -208,8 +204,7 @@ class ChatImageServiceTest {
         MockMultipartFile file =
                 createFile("test.gif", PNG_HEADER);
 
-        assertThrows(
-                IllegalArgumentException.class,
+        assertError(ErrorCode.INVALID_CHAT_IMAGE,
                 () -> chatImageService.upload(file)
         );
     }
@@ -223,8 +218,7 @@ class ChatImageServiceTest {
         MockMultipartFile file =
                 createFile("test.png", new byte[]{0x01, 0x02});
 
-        assertThrows(
-                IllegalArgumentException.class,
+        assertError(ErrorCode.INVALID_CHAT_IMAGE,
                 () -> chatImageService.upload(file)
         );
     }
@@ -250,16 +244,14 @@ class ChatImageServiceTest {
 
     @Test
     void readImageRejectsNullFilename() {
-        assertThrows(
-                IllegalArgumentException.class,
+        assertError(ErrorCode.INVALID_CHAT_IMAGE,
                 () -> chatImageService.readImage(null)
         );
     }
 
     @Test
     void readImageRejectsInvalidFilename() {
-        assertThrows(
-                IllegalArgumentException.class,
+        assertError(ErrorCode.INVALID_CHAT_IMAGE,
                 () -> chatImageService.readImage("../test.jpg")
         );
     }
@@ -268,8 +260,7 @@ class ChatImageServiceTest {
     void readImageRejectsUnsupportedExtension() {
         String filename = UUID.randomUUID() + ".gif";
 
-        assertThrows(
-                IllegalArgumentException.class,
+        assertError(ErrorCode.INVALID_CHAT_IMAGE,
                 () -> chatImageService.readImage(filename)
         );
     }
@@ -278,8 +269,7 @@ class ChatImageServiceTest {
     void readImageRejectsMissingFile() {
         String filename = UUID.randomUUID() + ".jpg";
 
-        assertThrows(
-                IllegalArgumentException.class,
+        assertError(ErrorCode.CHAT_IMAGE_NOT_FOUND,
                 () -> chatImageService.readImage(filename)
         );
     }
@@ -322,8 +312,7 @@ class ChatImageServiceTest {
 
     @Test
     void getImageContentTypeRejectsUnsupportedExtension() {
-        assertThrows(
-                IllegalArgumentException.class,
+        assertError(ErrorCode.INVALID_CHAT_IMAGE,
                 () -> chatImageService.getImageContentType("test.gif")
         );
     }
@@ -354,14 +343,14 @@ class ChatImageServiceTest {
             }
         };
 
-        IllegalArgumentException exception = assertThrows(
-                IllegalArgumentException.class,
+        BusinessException exception = assertThrows(
+                BusinessException.class,
                 () -> chatImageService.upload(file)
         );
 
         assertEquals(
-                "사진 파일을 확인할 수 없습니다.",
-                exception.getMessage()
+                ErrorCode.INTERNAL_SERVER_ERROR,
+                exception.getErrorCode()
         );
     }
 
@@ -385,19 +374,17 @@ class ChatImageServiceTest {
         );
 
         // when: 이미지 저장 시도
-        IllegalStateException exception = assertThrows(
-                IllegalStateException.class,
+        BusinessException exception = assertThrows(
+                BusinessException.class,
                 () -> service.upload(file)
         );
 
-        // then: 저장 실패 예외 메시지 확인
+        // then: 서버 내부 오류 코드 확인
         assertEquals(
-                "사진 저장에 실패했습니다.",
-                exception.getMessage()
+                ErrorCode.INTERNAL_SERVER_ERROR,
+                exception.getErrorCode()
         );
-
-        // 원인이 IOException인지 확인
-        assertInstanceOf(IOException.class, exception.getCause());
+        // 원본 IOException은 서비스 로그에 기록된다.
     }
 
     @Test
@@ -415,14 +402,14 @@ class ChatImageServiceTest {
         );
 
         // when & then: 손상된 PNG 시그니처 거부
-        IllegalArgumentException exception = assertThrows(
-                IllegalArgumentException.class,
+        BusinessException exception = assertThrows(
+                BusinessException.class,
                 () -> chatImageService.upload(file)
         );
 
         assertEquals(
-                "파일 확장자와 실제 이미지 형식이 일치하지 않습니다.",
-                exception.getMessage()
+                ErrorCode.INVALID_CHAT_IMAGE,
+                exception.getErrorCode()
         );
     }
 
@@ -441,15 +428,15 @@ class ChatImageServiceTest {
         );
 
         // when: 손상된 이미지 업로드 시도
-        IllegalArgumentException exception = assertThrows(
-                IllegalArgumentException.class,
+        BusinessException exception = assertThrows(
+                BusinessException.class,
                 () -> chatImageService.upload(file)
         );
 
         // then: 실제 파일 형식과 확장자가 일치하지 않아 거부
         assertEquals(
-                "파일 확장자와 실제 이미지 형식이 일치하지 않습니다.",
-                exception.getMessage()
+                ErrorCode.INVALID_CHAT_IMAGE,
+                exception.getErrorCode()
         );
     }
 
@@ -475,15 +462,14 @@ class ChatImageServiceTest {
             );
 
             // 잘못된 JPEG 시그니처는 업로드 거부
-            IllegalArgumentException exception =
-                    assertThrows(
-                            IllegalArgumentException.class,
+            BusinessException exception =
+                    assertThrows(BusinessException.class,
                             () -> chatImageService.upload(file)
                     );
 
             assertEquals(
-                    "파일 확장자와 실제 이미지 형식이 일치하지 않습니다.",
-                    exception.getMessage()
+                    ErrorCode.INVALID_CHAT_IMAGE,
+                    exception.getErrorCode()
             );
         }
     }
@@ -509,8 +495,7 @@ class ChatImageServiceTest {
             );
 
             // 손상된 PNG 파일은 거부되어야 함
-            assertThrows(
-                    IllegalArgumentException.class,
+            assertError(ErrorCode.INVALID_CHAT_IMAGE,
                     () -> chatImageService.upload(file)
             );
         }
@@ -541,8 +526,7 @@ class ChatImageServiceTest {
             );
 
             // 잘못된 WEBP 시그니처는 거부
-            assertThrows(
-                    IllegalArgumentException.class,
+            assertError(ErrorCode.INVALID_CHAT_IMAGE,
                     () -> chatImageService.upload(file)
             );
         }
@@ -567,8 +551,7 @@ class ChatImageServiceTest {
                     shortHeader
             );
 
-            assertThrows(
-                    IllegalArgumentException.class,
+            assertError(ErrorCode.INVALID_CHAT_IMAGE,
                     () -> chatImageService.upload(file)
             );
         }
@@ -629,4 +612,129 @@ class ChatImageServiceTest {
         assertArrayEquals(PNG_HEADER, result);
     }
 
+
+    // 공통 예외 검증: 예외 타입뿐 아니라 오류 코드까지 확인한다.
+    private void assertError(ErrorCode code, org.junit.jupiter.api.function.Executable action) {
+        BusinessException exception = assertThrows(BusinessException.class, action);
+        assertEquals(code, exception.getErrorCode());
+    }
+
+    // 최대 허용 크기와 정확히 일치하는 파일은 저장할 수 있다.
+    @Test
+    void uploadAcceptsExactMaxSize() throws IOException {
+        byte[] content = java.util.Arrays.copyOf(PNG_HEADER, 1024);
+        String url = chatImageService.upload(createFile("limit.png", content));
+        assertEquals(1024, Files.size(tempDir.resolve(url.substring(url.lastIndexOf('/') + 1))));
+    }
+
+    // 정상 저장 이후 임시 파일이 남지 않아야 한다.
+    @Test
+    void uploadLeavesOnlyFinalFile() throws IOException {
+        chatImageService.upload(createFile("photo.png", PNG_HEADER));
+        try (var files = Files.list(tempDir)) {
+            assertEquals(1, files.count());
+        }
+    }
+
+    // 첫 번째 스트림(시그니처 검사)은 성공하고 두 번째 스트림(저장)은 실패한다.
+    @Test
+    void uploadCleansTemporaryFileWhenCopyFails() throws IOException {
+        MultipartFile file = new MockMultipartFile("file", "photo.png", "image/png", PNG_HEADER) {
+            private int calls;
+
+            @Override
+            public InputStream getInputStream() throws IOException {
+                if (++calls == 1) {
+                    return new ByteArrayInputStream(PNG_HEADER);
+                }
+                return new InputStream() {
+                    private boolean first = true;
+                    @Override
+                    public int read() throws IOException {
+                        if (first) {
+                            first = false;
+                            return 0x89;
+                        }
+                        throw new IOException("저장 중 읽기 실패");
+                    }
+                };
+            }
+        };
+        assertError(ErrorCode.INTERNAL_SERVER_ERROR, () -> chatImageService.upload(file));
+        try (var files = Files.list(tempDir)) {
+            assertEquals(0, files.count());
+        }
+    }
+
+    // UUID 구간 구분자가 없는 파일명은 거부한다.
+    @Test
+    void readImageRejectsMalformedUuid() {
+        assertError(ErrorCode.INVALID_CHAT_IMAGE,
+                () -> chatImageService.readImage("a".repeat(36) + ".png"));
+    }
+
+    // 일반 파일 대신 디렉터리를 읽지 못하도록 한다.
+    @Test
+    void readImageRejectsDirectory() throws IOException {
+        String filename = UUID.randomUUID() + ".png";
+        Files.createDirectory(tempDir.resolve(filename));
+        assertError(ErrorCode.CHAT_IMAGE_NOT_FOUND, () -> chatImageService.readImage(filename));
+    }
+
+    // 저장된 이미지를 삭제한다.
+    @Test
+    void deleteRemovesUploadedImage() {
+        String url = chatImageService.upload(createFile("photo.png", PNG_HEADER));
+        String filename = url.substring(url.lastIndexOf('/') + 1);
+        chatImageService.delete(url);
+        assertFalse(Files.exists(tempDir.resolve(filename)));
+    }
+
+    // 이미 삭제된 파일을 다시 삭제해도 정상 종료한다.
+    @Test
+    void deleteIsIdempotent() {
+        String url = chatImageService.upload(createFile("photo.png", PNG_HEADER));
+        chatImageService.delete(url);
+        assertDoesNotThrow(() -> chatImageService.delete(url));
+    }
+
+    // null 및 잘못된 URL 접두사를 차단한다.
+    @Test
+    void deleteRejectsInvalidUrl() {
+        assertError(ErrorCode.INVALID_CHAT_IMAGE, () -> chatImageService.delete(null));
+        assertError(ErrorCode.INVALID_CHAT_IMAGE, () -> chatImageService.delete("/uploads/post/photo.png"));
+    }
+
+    // 경로 조작을 통한 삭제를 차단한다.
+    @Test
+    void deleteRejectsPathTraversal() {
+        assertError(ErrorCode.INVALID_CHAT_IMAGE, () -> chatImageService.delete("/uploads/chat/../secret.png"));
+    }
+
+    // 이미지 이름을 가진 디렉터리를 삭제하지 않는다.
+    @Test
+    void deleteRejectsDirectory() throws IOException {
+        String filename = UUID.randomUUID() + ".png";
+        Path directory = Files.createDirectory(tempDir.resolve(filename));
+        assertError(ErrorCode.INVALID_CHAT_IMAGE, () -> chatImageService.delete("/uploads/chat/" + filename));
+        assertTrue(Files.isDirectory(directory));
+    }
+
+    // 심볼릭 링크를 통한 파일 읽기 및 삭제를 차단한다.
+    @Test
+    void rejectsSymbolicLinkReadAndDelete() throws IOException {
+        Path target = Files.write(tempDir.resolve("target.png"), PNG_HEADER);
+        String filename = UUID.randomUUID() + ".png";
+        Path link = tempDir.resolve(filename);
+        try {
+            Files.createSymbolicLink(link, target);
+        } catch (IOException | UnsupportedOperationException | SecurityException e) {
+            // Windows 권한 또는 파일 시스템 제한이 있으면 이 테스트만 건너뛴다.
+            Assumptions.assumeTrue(false, "심볼릭 링크 생성 불가: " + e.getMessage());
+        }
+        assertError(ErrorCode.CHAT_IMAGE_NOT_FOUND, () -> chatImageService.readImage(filename));
+        assertError(ErrorCode.INVALID_CHAT_IMAGE, () -> chatImageService.delete("/uploads/chat/" + filename));
+        assertTrue(Files.isSymbolicLink(link));
+        assertArrayEquals(PNG_HEADER, Files.readAllBytes(target));
+    }
 }

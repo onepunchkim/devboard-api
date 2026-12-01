@@ -1,6 +1,9 @@
 package com.example.devboard.controller;
 
 import com.example.devboard.entity.ChatRoom;
+import com.example.devboard.entity.ChatMessage.MessageType;
+import com.example.devboard.exception.BusinessException;
+import com.example.devboard.exception.ErrorCode;
 import com.example.devboard.entity.Member;
 import com.example.devboard.service.ChatService;
 import org.junit.jupiter.api.Test;
@@ -14,6 +17,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.List;
+import java.time.LocalDateTime;
 
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -145,7 +149,7 @@ class ChatControllerTest {
 
         // given: 서비스 응답 객체
         ChatService.ChatMessageResponse response =
-                mock(ChatService.ChatMessageResponse.class);
+                message("안녕하세요");
 
         when(chatService.sendMessage(10L, 1L, "안녕하세요"))
                 .thenReturn(response);
@@ -159,7 +163,15 @@ class ChatControllerTest {
                                   "content": "안녕하세요"
                                 }
                                 """))
-                .andExpect(status().isCreated());
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.messageId").value(100))
+                .andExpect(jsonPath("$.roomId").value(10))
+                .andExpect(jsonPath("$.senderId").value(1))
+                .andExpect(jsonPath("$.senderNickname").value("회원A"))
+                .andExpect(jsonPath("$.content").value("안녕하세요"))
+                .andExpect(jsonPath("$.messageType").value("TEXT"))
+                .andExpect(jsonPath("$.imageUrl").doesNotExist())
+                .andExpect(jsonPath("$.createdAt").exists());
 
         verify(chatService).sendMessage(
                 10L, 1L, "안녕하세요"
@@ -217,7 +229,7 @@ class ChatControllerTest {
 
     // 7. 회원 ID가 인증 정보에 없는 경우
     @Test
-    void getMyRooms_missingMemberId_shouldReturn409() throws Exception {
+    void getMyRooms_missingMemberId_shouldReturn401() throws Exception {
 
         // given: details에 회원 ID가 없는 인증 객체
         UsernamePasswordAuthenticationToken auth =
@@ -230,7 +242,8 @@ class ChatControllerTest {
         // when & then
         mockMvc.perform(get("/api/chat/rooms")
                         .principal(auth))
-                .andExpect(status().isConflict());
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("HTTP_401"));
 
         verifyNoInteractions(chatService);
     }
@@ -296,6 +309,305 @@ class ChatControllerTest {
                 .andExpect(jsonPath("$.message").value("로그인이 필요합니다."));
 
         verifyNoInteractions(chatService);
+    }
+
+    // 실제 응답 DTO를 사용하여 JSON 직렬화도 검증한다.
+    private ChatService.ChatMessageResponse message(String content) {
+        return new ChatService.ChatMessageResponse(
+                100L, 10L, 1L, "회원A", content, MessageType.TEXT,
+                null, LocalDateTime.of(2026, 12, 1, 10, 0)
+        );
+    }
+
+    // 잘못된 요청 본문은 서비스 호출 전에 차단되어야 한다.
+    private void assertInvalidBody(String url, String body, String field)
+            throws Exception {
+        mockMvc.perform(post(url).principal(authentication(1L))
+                        .contentType("application/json").content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+                .andExpect(jsonPath("$.errors." + field).exists());
+        verifyNoInteractions(chatService);
+    }
+
+    // 유효하지 않은 인증 회원 ID는 401로 처리한다.
+    @Test
+    void getMyRooms_wrongTypeMemberId_shouldReturn401() throws Exception {
+        var auth = authentication(1L);
+        auth.setDetails("1");
+        mockMvc.perform(get("/api/chat/rooms").principal(auth))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("HTTP_401"));
+        verifyNoInteractions(chatService);
+    }
+
+    // 유효하지 않은 인증 회원 ID는 401로 처리한다.
+    @Test
+    void getMyRooms_zeroMemberId_shouldReturn401() throws Exception {
+        var auth = authentication(1L);
+        auth.setDetails(0L);
+        mockMvc.perform(get("/api/chat/rooms").principal(auth))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("HTTP_401"));
+        verifyNoInteractions(chatService);
+    }
+
+    // 유효하지 않은 인증 회원 ID는 401로 처리한다.
+    @Test
+    void getMyRooms_negativeMemberId_shouldReturn401() throws Exception {
+        var auth = authentication(1L);
+        auth.setDetails(-1L);
+        mockMvc.perform(get("/api/chat/rooms").principal(auth))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("HTTP_401"));
+        verifyNoInteractions(chatService);
+    }
+
+    // 필수 입력값 또는 범위 검증 실패
+    @Test
+    void createRoom_missingInput_shouldReturn400() throws Exception {
+        assertInvalidBody("/api/chat/rooms", "{}", "targetMemberId");
+    }
+
+    // 필수 입력값 또는 범위 검증 실패
+    @Test
+    void createRoom_nullInput_shouldReturn400() throws Exception {
+        assertInvalidBody("/api/chat/rooms", "{\"targetMemberId\":null}", "targetMemberId");
+    }
+
+    // 필수 입력값 또는 범위 검증 실패
+    @Test
+    void createRoom_zeroInput_shouldReturn400() throws Exception {
+        assertInvalidBody("/api/chat/rooms", "{\"targetMemberId\":0}", "targetMemberId");
+    }
+
+    // 필수 입력값 또는 범위 검증 실패
+    @Test
+    void createRoom_negativeInput_shouldReturn400() throws Exception {
+        assertInvalidBody("/api/chat/rooms", "{\"targetMemberId\":-1}", "targetMemberId");
+    }
+
+    // 필수 입력값 또는 범위 검증 실패
+    @Test
+    void sendMessage_missingInput_shouldReturn400() throws Exception {
+        assertInvalidBody("/api/chat/rooms/10/messages", "{}", "content");
+    }
+
+    // 필수 입력값 또는 범위 검증 실패
+    @Test
+    void sendMessage_nullInput_shouldReturn400() throws Exception {
+        assertInvalidBody("/api/chat/rooms/10/messages", "{\"content\":null}", "content");
+    }
+
+    // 필수 입력값 또는 범위 검증 실패
+    @Test
+    void sendMessage_emptyInput_shouldReturn400() throws Exception {
+        assertInvalidBody("/api/chat/rooms/10/messages", "{\"content\":\"\"}", "content");
+    }
+
+    // 필수 입력값 또는 범위 검증 실패
+    @Test
+    void sendMessage_blankInput_shouldReturn400() throws Exception {
+        assertInvalidBody("/api/chat/rooms/10/messages", "{\"content\":\"   \"}", "content");
+    }
+
+    // 최대 길이 2000자는 허용한다.
+    @Test
+    void sendMessage_accepts2000Characters() throws Exception {
+        String text = "a".repeat(2000);
+        when(chatService.sendMessage(10L, 1L, text)).thenReturn(message(text));
+        mockMvc.perform(post("/api/chat/rooms/10/messages")
+                        .principal(authentication(1L)).contentType("application/json")
+                        .content("{\"content\":\"" + text + "\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.content").value(text));
+        verify(chatService).sendMessage(10L, 1L, text);
+    }
+
+    // 최대 길이 초과 시 서비스 호출 없이 차단한다.
+    @Test
+    void sendMessage_rejects2001Characters() throws Exception {
+        assertInvalidBody("/api/chat/rooms/10/messages",
+                "{\"content\":\"" + "a".repeat(2001) + "\"}", "content");
+    }
+
+    // 잘못된 JSON 문법 검증
+    @Test
+    void createRoom_malformedJson_shouldReturn400() throws Exception {
+        mockMvc.perform(post("/api/chat/rooms").principal(authentication(1L))
+                        .contentType("application/json").content("{"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_JSON"));
+        verifyNoInteractions(chatService);
+    }
+
+    // 페이지 크기의 숫자 변환 오류 검증
+    @Test
+    void getMessages_invalidSize_shouldReturn400() throws Exception {
+        mockMvc.perform(get("/api/chat/rooms/10/messages")
+                        .principal(authentication(1L)).param("size", "abc"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("TYPE_MISMATCH"));
+        verifyNoInteractions(chatService);
+    }
+
+    // 채팅방 목록의 실제 응답 필드를 확인한다.
+    @Test
+    void getMyRooms_nonEmptyResponse() throws Exception {
+        when(chatService.getMyRooms(1L)).thenReturn(List.of(
+                new ChatService.ChatRoomSummary(10L, 2L, "회원B",
+                        LocalDateTime.of(2026, 12, 1, 10, 0), null)));
+        mockMvc.perform(get("/api/chat/rooms").principal(authentication(1L)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].roomId").value(10))
+                .andExpect(jsonPath("$[0].partnerMemberId").value(2))
+                .andExpect(jsonPath("$[0].partnerNickname").value("회원B"))
+                .andExpect(jsonPath("$[0].createdAt").exists());
+        verify(chatService).getMyRooms(1L);
+    }
+
+    // 채팅 기록의 메시지와 페이지 메타데이터 검증
+    @Test
+    void getMessages_nonEmptyResponse() throws Exception {
+        when(chatService.getMessages(10L, 1L, 0, 30)).thenReturn(
+                new PageImpl<>(List.of(message("안녕하세요")), PageRequest.of(0, 30), 1));
+        mockMvc.perform(get("/api/chat/rooms/10/messages").principal(authentication(1L)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].messageId").value(100))
+                .andExpect(jsonPath("$.content[0].content").value("안녕하세요"))
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.totalPages").value(1));
+        verify(chatService).getMessages(10L, 1L, 0, 30);
+    }
+
+    // 서비스의 비즈니스 예외가 올바른 HTTP 응답으로 변환되는지 검증
+    @Test
+    void createRoom_self_shouldReturn400() throws Exception {
+        when(chatService.createOrGetRoom(1L, 1L))
+                .thenThrow(new BusinessException(ErrorCode.CHAT_SELF_NOT_ALLOWED));
+        mockMvc.perform(post("/api/chat/rooms").contentType("application/json").content("{\"targetMemberId\":1}")
+                        .principal(authentication(1L)))
+                .andExpect(status().is(400))
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.code").value("CHAT_SELF_NOT_ALLOWED"));
+        verify(chatService).createOrGetRoom(1L, 1L);
+    }
+
+    // 서비스의 비즈니스 예외가 올바른 HTTP 응답으로 변환되는지 검증
+    @Test
+    void createRoom_missingMember_shouldReturn404() throws Exception {
+        when(chatService.createOrGetRoom(1L, 2L))
+                .thenThrow(new BusinessException(ErrorCode.MEMBER_NOT_FOUND));
+        mockMvc.perform(post("/api/chat/rooms").contentType("application/json").content("{\"targetMemberId\":2}")
+                        .principal(authentication(1L)))
+                .andExpect(status().is(404))
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.code").value("MEMBER_NOT_FOUND"));
+        verify(chatService).createOrGetRoom(1L, 2L);
+    }
+
+    // 서비스의 비즈니스 예외가 올바른 HTTP 응답으로 변환되는지 검증
+    @Test
+    void getMyRooms_missingMember_shouldReturn404() throws Exception {
+        when(chatService.getMyRooms(1L))
+                .thenThrow(new BusinessException(ErrorCode.MEMBER_NOT_FOUND));
+        mockMvc.perform(get("/api/chat/rooms")
+                        .principal(authentication(1L)))
+                .andExpect(status().is(404))
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.code").value("MEMBER_NOT_FOUND"));
+        verify(chatService).getMyRooms(1L);
+    }
+
+    // 서비스의 비즈니스 예외가 올바른 HTTP 응답으로 변환되는지 검증
+    @Test
+    void sendMessage_outsider_shouldReturn403() throws Exception {
+        when(chatService.sendMessage(10L, 1L, "hello"))
+                .thenThrow(new BusinessException(ErrorCode.CHAT_ROOM_ACCESS_DENIED));
+        mockMvc.perform(post("/api/chat/rooms/10/messages").contentType("application/json").content("{\"content\":\"hello\"}")
+                        .principal(authentication(1L)))
+                .andExpect(status().is(403))
+                .andExpect(jsonPath("$.status").value(403))
+                .andExpect(jsonPath("$.code").value("CHAT_ROOM_ACCESS_DENIED"));
+        verify(chatService).sendMessage(10L, 1L, "hello");
+    }
+
+    // 서비스의 비즈니스 예외가 올바른 HTTP 응답으로 변환되는지 검증
+    @Test
+    void sendMessage_missingRoom_shouldReturn404() throws Exception {
+        when(chatService.sendMessage(10L, 1L, "hello"))
+                .thenThrow(new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND));
+        mockMvc.perform(post("/api/chat/rooms/10/messages").contentType("application/json").content("{\"content\":\"hello\"}")
+                        .principal(authentication(1L)))
+                .andExpect(status().is(404))
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.code").value("CHAT_ROOM_NOT_FOUND"));
+        verify(chatService).sendMessage(10L, 1L, "hello");
+    }
+
+    // 서비스의 비즈니스 예외가 올바른 HTTP 응답으로 변환되는지 검증
+    @Test
+    void getMessages_outsider_shouldReturn403() throws Exception {
+        when(chatService.getMessages(10L, 1L, 0, 30))
+                .thenThrow(new BusinessException(ErrorCode.CHAT_ROOM_ACCESS_DENIED));
+        mockMvc.perform(get("/api/chat/rooms/10/messages")
+                        .principal(authentication(1L)))
+                .andExpect(status().is(403))
+                .andExpect(jsonPath("$.status").value(403))
+                .andExpect(jsonPath("$.code").value("CHAT_ROOM_ACCESS_DENIED"));
+        verify(chatService).getMessages(10L, 1L, 0, 30);
+    }
+
+    // 서비스의 비즈니스 예외가 올바른 HTTP 응답으로 변환되는지 검증
+    @Test
+    void getMessages_missingRoom_shouldReturn404() throws Exception {
+        when(chatService.getMessages(10L, 1L, 0, 30))
+                .thenThrow(new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND));
+        mockMvc.perform(get("/api/chat/rooms/10/messages")
+                        .principal(authentication(1L)))
+                .andExpect(status().is(404))
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.code").value("CHAT_ROOM_NOT_FOUND"));
+        verify(chatService).getMessages(10L, 1L, 0, 30);
+    }
+
+    // 서비스의 비즈니스 예외가 올바른 HTTP 응답으로 변환되는지 검증
+    @Test
+    void getMessages_negativePage_shouldReturn400() throws Exception {
+        when(chatService.getMessages(10L, 1L, -1, 30))
+                .thenThrow(new BusinessException(ErrorCode.INVALID_PAGE));
+        mockMvc.perform(get("/api/chat/rooms/10/messages").param("page", "-1")
+                        .principal(authentication(1L)))
+                .andExpect(status().is(400))
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.code").value("INVALID_PAGE"));
+        verify(chatService).getMessages(10L, 1L, -1, 30);
+    }
+
+    // 서비스의 비즈니스 예외가 올바른 HTTP 응답으로 변환되는지 검증
+    @Test
+    void getMessages_zeroSize_shouldReturn400() throws Exception {
+        when(chatService.getMessages(10L, 1L, 0, 0))
+                .thenThrow(new BusinessException(ErrorCode.INVALID_PAGE));
+        mockMvc.perform(get("/api/chat/rooms/10/messages").param("size", "0")
+                        .principal(authentication(1L)))
+                .andExpect(status().is(400))
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.code").value("INVALID_PAGE"));
+        verify(chatService).getMessages(10L, 1L, 0, 0);
+    }
+
+    // 서비스의 비즈니스 예외가 올바른 HTTP 응답으로 변환되는지 검증
+    @Test
+    void getMessages_largeSize_shouldReturn400() throws Exception {
+        when(chatService.getMessages(10L, 1L, 0, 101))
+                .thenThrow(new BusinessException(ErrorCode.INVALID_PAGE));
+        mockMvc.perform(get("/api/chat/rooms/10/messages").param("size", "101")
+                        .principal(authentication(1L)))
+                .andExpect(status().is(400))
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.code").value("INVALID_PAGE"));
+        verify(chatService).getMessages(10L, 1L, 0, 101);
     }
 
 }

@@ -14,6 +14,12 @@ import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+
 import org.springframework.data.domain.Page;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -71,7 +77,7 @@ public class ChatController {
     public ResponseEntity<ChatRoomResponse> createRoom(
 
             // 상대 회원 ID를 전달받는 요청 DTO
-            @RequestBody CreateChatRoomRequest request,
+            @Valid @RequestBody CreateChatRoomRequest request,
 
             // Spring Security 인증 정보는 Swagger 입력란에서 숨김
             @Parameter(hidden = true)
@@ -126,6 +132,10 @@ public class ChatController {
             @ApiResponse(
                     responseCode = "401",
                     description = "JWT 인증 필요"
+            ),
+            @ApiResponse(
+                    responseCode = "404",
+                    description = "회원을 찾을 수 없음"
             )
     })
     @GetMapping
@@ -185,7 +195,7 @@ public class ChatController {
             @PathVariable Long roomId,
 
             // 메시지 전송 요청 DTO
-            @RequestBody SendMessageRequest request,
+            @Valid @RequestBody SendMessageRequest request,
 
             @Parameter(hidden = true)
             Authentication authentication
@@ -222,7 +232,7 @@ public class ChatController {
             ),
             @ApiResponse(
                     responseCode = "400",
-                    description = "잘못된 페이지 요청"
+                    description = "잘못된 채팅방 ID 또는 페이지 요청"
             ),
             @ApiResponse(
                     responseCode = "401",
@@ -254,7 +264,7 @@ public class ChatController {
             int page,
 
             @Parameter(
-                    description = "페이지 크기",
+                    description = "페이지 크기 (1~100)",
                     example = "30"
             )
             @RequestParam(defaultValue = "30")
@@ -304,8 +314,10 @@ public class ChatController {
         // 인증 정보의 details에 저장된 회원 ID 확인
         Object details = authentication.getDetails();
 
-        if (!(details instanceof Long memberId)) {
-            throw new IllegalStateException(
+        // 회원 ID가 없거나 양수가 아니면 유효하지 않은 인증으로 처리한다.
+        if (!(details instanceof Long memberId) || memberId <= 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED,
                     "인증 정보에서 회원 ID를 확인할 수 없습니다."
             );
         }
@@ -325,6 +337,9 @@ public class ChatController {
                     example = "2",
                     requiredMode = Schema.RequiredMode.REQUIRED
             )
+            // 상대 회원 ID는 필수이며 양수여야 한다.
+            @NotNull(message = "상대 회원 ID는 필수입니다.")
+            @Positive(message = "상대 회원 ID는 양수여야 합니다.")
             Long targetMemberId
     ) {}
 
@@ -364,7 +379,7 @@ public class ChatController {
             @Schema(description = "현재 페이지 번호", example = "0")
             int page,
 
-            @Schema(description = "페이지 크기", example = "30")
+            @Schema(description = "페이지 크기 (1~100)", example = "30")
             int size,
 
             @Schema(description = "전체 메시지 수", example = "100")
@@ -386,6 +401,9 @@ public class ChatController {
                     example = "안녕하세요! 채팅 테스트입니다.",
                     requiredMode = Schema.RequiredMode.REQUIRED
             )
+            // 공백 메시지 및 최대 길이 초과를 차단한다.
+            @NotBlank(message = "메시지 내용을 입력해 주세요.")
+            @Size(max = 2000, message = "메시지는 2000자 이하여야 합니다.")
             String content
     ) {}
 }

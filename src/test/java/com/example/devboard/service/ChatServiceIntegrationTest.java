@@ -135,13 +135,16 @@ class ChatServiceIntegrationTest {
     @Test
     void createOrGetRoomRejectsSameMember() {
 
-        assertThrows(
-                IllegalArgumentException.class,
+        BusinessException exception = assertThrows(
+                BusinessException.class,
                 () -> chatService.createOrGetRoom(
                         memberA.getId(),
                         memberA.getId()
                 )
         );
+
+        // 정확한 비즈니스 오류 코드 확인
+        assertEquals(ErrorCode.CHAT_SELF_NOT_ALLOWED, exception.getErrorCode());
     }
 
     // 4. 존재하지 않는 회원으로 채팅방을 만들 수 없는지 테스트
@@ -215,10 +218,13 @@ class ChatServiceIntegrationTest {
     @Test
     void getMyRoomsRejectsMissingMember() {
 
-        assertThrows(
-                IllegalArgumentException.class,
+        BusinessException exception = assertThrows(
+                BusinessException.class,
                 () -> chatService.getMyRooms(Long.MAX_VALUE)
         );
+
+        // 정확한 비즈니스 오류 코드 확인
+        assertEquals(ErrorCode.MEMBER_NOT_FOUND, exception.getErrorCode());
     }
 
     // 8. 채팅방 참여자 검증 성공 테스트
@@ -331,7 +337,7 @@ class ChatServiceIntegrationTest {
 
         ChatRoom room = createRoom();
 
-        String imageUrl = "/uploads/chat/test-image.png";
+        String imageUrl = "/uploads/chat/12345678-1234-1234-1234-123456789abc.png";
 
         ChatService.ChatMessageResponse response =
                 chatService.sendImageMessage(
@@ -359,8 +365,8 @@ class ChatServiceIntegrationTest {
 
         ChatRoom room = createRoom();
 
-        assertThrows(
-                IllegalArgumentException.class,
+        BusinessException exception = assertThrows(
+                BusinessException.class,
                 () -> chatService.sendImageMessage(
                         room.getId(),
                         memberA.getId(),
@@ -368,6 +374,9 @@ class ChatServiceIntegrationTest {
                         "사진 설명"
                 )
         );
+
+        // 정확한 비즈니스 오류 코드 확인
+        assertEquals(ErrorCode.INVALID_CHAT_IMAGE, exception.getErrorCode());
 
         assertEquals(0, chatMessageRepository.count());
     }
@@ -382,7 +391,7 @@ class ChatServiceIntegrationTest {
                 chatService.sendImageMessage(
                         room.getId(),
                         memberA.getId(),
-                        "/uploads/chat/image.png",
+                        "/uploads/chat/12345678-1234-1234-1234-123456789abc.png",
                         null
                 );
 
@@ -446,8 +455,8 @@ class ChatServiceIntegrationTest {
 
         ChatRoom room = createRoom();
 
-        assertThrows(
-                IllegalArgumentException.class,
+        BusinessException exception = assertThrows(
+                BusinessException.class,
                 () -> chatService.getMessages(
                         room.getId(),
                         memberA.getId(),
@@ -455,6 +464,9 @@ class ChatServiceIntegrationTest {
                         10
                 )
         );
+
+        // 정확한 비즈니스 오류 코드 확인
+        assertEquals(ErrorCode.INVALID_PAGE, exception.getErrorCode());
     }
 
     // 17. 페이지 크기 0 차단 테스트
@@ -463,8 +475,8 @@ class ChatServiceIntegrationTest {
 
         ChatRoom room = createRoom();
 
-        assertThrows(
-                IllegalArgumentException.class,
+        BusinessException exception = assertThrows(
+                BusinessException.class,
                 () -> chatService.getMessages(
                         room.getId(),
                         memberA.getId(),
@@ -472,6 +484,9 @@ class ChatServiceIntegrationTest {
                         0
                 )
         );
+
+        // 정확한 비즈니스 오류 코드 확인
+        assertEquals(ErrorCode.INVALID_PAGE, exception.getErrorCode());
     }
 
     // 18. 페이지 크기 100 초과 차단 테스트
@@ -480,8 +495,8 @@ class ChatServiceIntegrationTest {
 
         ChatRoom room = createRoom();
 
-        assertThrows(
-                IllegalArgumentException.class,
+        BusinessException exception = assertThrows(
+                BusinessException.class,
                 () -> chatService.getMessages(
                         room.getId(),
                         memberA.getId(),
@@ -489,6 +504,9 @@ class ChatServiceIntegrationTest {
                         101
                 )
         );
+
+        // 정확한 비즈니스 오류 코드 확인
+        assertEquals(ErrorCode.INVALID_PAGE, exception.getErrorCode());
     }
 
     // 19. 채팅방 비참여자의 메시지 조회 차단 테스트
@@ -514,5 +532,102 @@ class ChatServiceIntegrationTest {
                 ErrorCode.CHAT_ROOM_ACCESS_DENIED,
                 exception.getErrorCode()
         );
+    }
+
+    // =====================================================
+    // 채팅 이미지 접근 권한 검증 테스트
+    // =====================================================
+
+    private static final String IMAGE_FILENAME =
+            "12345678-1234-1234-1234-123456789abc.png";
+
+    // 이미지 메시지 등록 (실제 파일 생성 없이 DB 소속 관계만 검증)
+    private void registerImage(ChatRoom room, Member sender) {
+        chatService.sendImageMessage(
+                room.getId(), sender.getId(),
+                "/uploads/chat/" + IMAGE_FILENAME, "테스트 이미지"
+        );
+    }
+
+    // 20. 상대 회원의 정상 이미지 접근 허용
+    @Test
+    void validateRoomImageAllowsParticipant() {
+        ChatRoom room = createRoom();
+        registerImage(room, memberA);
+
+        assertDoesNotThrow(() -> chatService.validateRoomImage(
+                room.getId(), memberB.getId(), IMAGE_FILENAME
+        ));
+    }
+
+    // 21. 자신의 채팅방 ID로 다른 채팅방 이미지 접근 차단
+    @Test
+    void validateRoomImageRejectsDifferentRoom() {
+        ChatRoom firstRoom = createRoom();
+        ChatRoom secondRoom = chatService.createOrGetRoom(
+                memberB.getId(), outsider.getId()
+        );
+        registerImage(secondRoom, memberB);
+
+        BusinessException exception = assertThrows(
+                BusinessException.class,
+                () -> chatService.validateRoomImage(
+                        firstRoom.getId(), memberA.getId(), IMAGE_FILENAME
+                )
+        );
+        assertEquals(ErrorCode.CHAT_IMAGE_NOT_FOUND, exception.getErrorCode());
+    }
+
+    // 22. 채팅방 비참여 회원의 이미지 접근 차단
+    @Test
+    void validateRoomImageRejectsOutsider() {
+        ChatRoom room = createRoom();
+        registerImage(room, memberA);
+
+        BusinessException exception = assertThrows(
+                BusinessException.class,
+                () -> chatService.validateRoomImage(
+                        room.getId(), outsider.getId(), IMAGE_FILENAME
+                )
+        );
+        assertEquals(ErrorCode.CHAT_ROOM_ACCESS_DENIED, exception.getErrorCode());
+    }
+
+    // 23. DB에 등록되지 않은 이미지 접근 차단
+    @Test
+    void validateRoomImageRejectsMissingImage() {
+        ChatRoom room = createRoom();
+
+        BusinessException exception = assertThrows(
+                BusinessException.class,
+                () -> chatService.validateRoomImage(
+                        room.getId(), memberA.getId(), IMAGE_FILENAME
+                )
+        );
+        assertEquals(ErrorCode.CHAT_IMAGE_NOT_FOUND, exception.getErrorCode());
+    }
+
+    // 24. 경로 이탈을 시도하는 잘못된 파일명 차단
+    @Test
+    void validateRoomImageRejectsInvalidFilename() {
+        ChatRoom room = createRoom();
+
+        BusinessException exception = assertThrows(
+                BusinessException.class,
+                () -> chatService.validateRoomImage(
+                        room.getId(), memberA.getId(), "../secret.png"
+                )
+        );
+        assertEquals(ErrorCode.INVALID_CHAT_IMAGE, exception.getErrorCode());
+    }
+
+    // 25. 존재하지 않는 채팅방 접근 차단
+    @Test
+    void validateRoomMemberRejectsMissingRoom() {
+        BusinessException exception = assertThrows(
+                BusinessException.class,
+                () -> chatService.validateRoomMember(Long.MAX_VALUE, memberA.getId())
+        );
+        assertEquals(ErrorCode.CHAT_ROOM_NOT_FOUND, exception.getErrorCode());
     }
 }
