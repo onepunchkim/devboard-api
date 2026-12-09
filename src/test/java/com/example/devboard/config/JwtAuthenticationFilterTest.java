@@ -5,6 +5,10 @@ import com.example.devboard.repository.MemberRepository;
 import com.example.devboard.service.JwtService;
 
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContext;
 
 import jakarta.servlet.FilterChain;
 
@@ -484,5 +488,161 @@ class JwtAuthenticationFilterTest {
 
         // 인증 실패 시 다음 필터로 진행하지 않아야 함
         verifyNoInteractions(filterChain);
+    }
+
+    // 정상 토큰과 DB 회원을 준비한다.
+    private void stubValidMember() {
+        Claims validClaims = claims("1", "test@test.com");
+        when(jwtService.extractClaims("valid-token")).thenReturn(validClaims);
+        Member member = mock(Member.class);
+        when(member.getId()).thenReturn(1L);
+        when(member.getEmail()).thenReturn("test@test.com");
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(member));
+    }
+
+    // 인증 성공 및 다음 필터 실행을 검증한다.
+    private void assertValidHeader(String header) throws Exception {
+        request.addHeader("Authorization", header);
+        stubValidMember();
+        jwtAuthenticationFilter.doFilter(request, response, filterChain);
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        assertNotNull(authentication);
+        assertTrue(authentication.isAuthenticated());
+        assertEquals("test@test.com", authentication.getName());
+        assertEquals(1L, authentication.getDetails());
+        assertEquals(200, response.getStatus());
+        verify(filterChain).doFilter(request, response);
+    }
+
+    // 잘못된 Claims는 DB 조회 이전에 차단되어야 한다.
+    private void assertInvalidClaims(String id, String email) throws Exception {
+        request.addHeader("Authorization", "Bearer invalid-token");
+        Claims invalidClaims = claims(id, email);
+        when(jwtService.extractClaims("invalid-token")).thenReturn(invalidClaims);
+        jwtAuthenticationFilter.doFilter(request, response, filterChain);
+        assertUnauthorized();
+        verifyNoInteractions(memberRepository);
+    }
+
+    // DB 장애는 인증 실패로 변환하지 않는다.
+    private void assertDatabaseFailure(RuntimeException failure) throws Exception {
+        request.addHeader("Authorization", "Bearer valid-token");
+        Claims validClaims = claims("1", "test@test.com");
+        when(jwtService.extractClaims("valid-token")).thenReturn(validClaims);
+        when(memberRepository.findById(1L)).thenThrow(failure);
+        assertSame(failure, assertThrows(RuntimeException.class,
+                () -> jwtAuthenticationFilter.doFilter(request, response, filterChain)));
+        assertNotEquals(401, response.getStatus());
+        assertNull(SecurityContextHolder.getContext().getAuthentication());
+        verifyNoInteractions(filterChain);
+    }
+
+    // 기존 인증 정보를 설정하여 실패 시 제거되는지 확인한다.
+    private SecurityContext existingContext() {
+        SecurityContext context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(new UsernamePasswordAuthenticationToken(
+                "previous@test.com", null, java.util.List.of()));
+        SecurityContextHolder.setContext(context);
+        return context;
+    }
+
+    // 12. 소문자 인증 방식 허용
+    @Test
+    void lowercaseBearer_shouldAuthenticate() throws Exception {
+        assertValidHeader("bearer valid-token");
+    }
+
+    // 13. 대문자 인증 방식 허용
+    @Test
+    void uppercaseBearer_shouldAuthenticate() throws Exception {
+        assertValidHeader("BEARER valid-token");
+    }
+
+    // 14. 토큰 앞뒤 공백 제거
+    @Test
+    void tokenWhitespace_shouldAuthenticate() throws Exception {
+        assertValidHeader("Bearer   valid-token  ");
+    }
+
+    // 15. 잘못된 회원 정보 차단
+    @Test
+    void zeroMemberId_shouldReturn401() throws Exception {
+        assertInvalidClaims("0", "test@test.com");
+    }
+
+    // 16. 잘못된 회원 정보 차단
+    @Test
+    void negativeMemberId_shouldReturn401() throws Exception {
+        assertInvalidClaims("-1", "test@test.com");
+    }
+
+    // 17. 잘못된 회원 정보 차단
+    @Test
+    void overflowMemberId_shouldReturn401() throws Exception {
+        assertInvalidClaims("9223372036854775808", "test@test.com");
+    }
+
+    // 18. 잘못된 회원 정보 차단
+    @Test
+    void blankMemberId_shouldReturn401() throws Exception {
+        assertInvalidClaims("   ", "test@test.com");
+    }
+
+    // 19. 잘못된 회원 정보 차단
+    @Test
+    void blankEmail_shouldReturn401() throws Exception {
+        assertInvalidClaims("1", "   ");
+    }
+
+    // 20. JWT 라이브러리 예외 차단
+    @Test
+    void jwtException_shouldReturn401() throws Exception {
+        request.addHeader("Authorization", "Bearer invalid-token");
+        when(jwtService.extractClaims("invalid-token")).thenThrow(new JwtException("Invalid JWT"));
+        jwtAuthenticationFilter.doFilter(request, response, filterChain);
+        assertUnauthorized();
+        verifyNoInteractions(memberRepository);
+    }
+
+    // 21. DB 장애 예외 전파
+    @Test
+    void databaseFailure_shouldPropagate() throws Exception {
+        assertDatabaseFailure(new DataAccessResourceFailureException("DB unavailable"));
+    }
+
+    // 22. DB 영역 IllegalArgumentException 전파
+    @Test
+    void databaseIllegalArgument_shouldPropagate() throws Exception {
+        assertDatabaseFailure(new IllegalArgumentException("Repository failure"));
+    }
+
+    // 23. 기존 Context를 변경하지 않고 새 Context 등록
+    @Test
+    void validToken_shouldCreateNewContext() throws Exception {
+        SecurityContext previous = existingContext();
+        assertValidHeader("Bearer valid-token");
+        assertNotSame(previous, SecurityContextHolder.getContext());
+        assertEquals("previous@test.com", previous.getAuthentication().getName());
+    }
+
+    // 24. 잘못된 헤더에서 기존 인증 제거
+    @Test
+    void invalidHeader_shouldClearContext() throws Exception {
+        existingContext();
+        request.addHeader("Authorization", "Basic invalid");
+        jwtAuthenticationFilter.doFilter(request, response, filterChain);
+        assertUnauthorized();
+        verifyNoInteractions(jwtService, memberRepository);
+    }
+
+    // 25. 잘못된 JWT에서 기존 인증 제거
+    @Test
+    void invalidJwt_shouldClearContext() throws Exception {
+        existingContext();
+        request.addHeader("Authorization", "Bearer invalid-token");
+        when(jwtService.extractClaims("invalid-token")).thenThrow(new JwtException("Invalid JWT"));
+        jwtAuthenticationFilter.doFilter(request, response, filterChain);
+        assertUnauthorized();
+        verifyNoInteractions(memberRepository);
     }
 }

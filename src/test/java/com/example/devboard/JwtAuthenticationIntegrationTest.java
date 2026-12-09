@@ -407,4 +407,168 @@ class JwtAuthenticationIntegrationTest {
                         .content("{}"))
                 .andExpect(status().isBadRequest());
     }
+    // =====================================================
+    // 추가 테스트 공통 메서드
+    // =====================================================
+
+    // 실제 서명 키를 사용하여 비정상 Claims를 가진 JWT를 생성한다.
+    private String createSignedToken(String subject, String email) {
+        SecretKey key = Keys.hmacShaKeyFor(Decoders.BASE64.decode(jwtSecret));
+        var builder = Jwts.builder()
+                .issuedAt(new Date())
+                .expiration(new Date(System.currentTimeMillis() + 60000));
+        if (subject != null) {
+            builder.subject(subject);
+        }
+        if (email != null) {
+            builder.claim("email", email);
+        }
+        return builder.signWith(key).compact();
+    }
+
+    // 잘못된 Claims가 포함된 JWT는 인증에 실패해야 한다.
+    private void assertInvalidClaims(String subject, String email) throws Exception {
+        mockMvc.perform(get("/api/posts/{id}", postId)
+                        .header("Authorization", bearerToken(createSignedToken(subject, email))))
+                .andExpect(status().isUnauthorized());
+    }
+
+    // 정상 인증 헤더를 사용하면 게시글 조회에 성공해야 한다.
+    private void assertValidHeader(String header) throws Exception {
+        mockMvc.perform(get("/api/posts/{id}", postId)
+                        .header("Authorization", header))
+                .andExpect(status().isOk());
+    }
+
+    // 13. 소문자 bearer 인증 허용
+    @Test
+    void lowercaseBearerReturns200() throws Exception {
+        assertValidHeader("bearer " + writerToken);
+    }
+
+    // 14. 대문자 BEARER 인증 허용
+    @Test
+    void uppercaseBearerReturns200() throws Exception {
+        assertValidHeader("BEARER " + writerToken);
+    }
+
+    // 15. JWT 앞뒤 공백 제거 후 인증
+    @Test
+    void tokenWithWhitespaceReturns200() throws Exception {
+        assertValidHeader("Bearer   " + writerToken + "  ");
+    }
+
+    // 16. 회원 ID가 0인 JWT 거부
+    @Test
+    void zeroMemberIdReturns401() throws Exception {
+        assertInvalidClaims("0", writer.getEmail());
+    }
+
+    // 17. 회원 ID가 음수인 JWT 거부
+    @Test
+    void negativeMemberIdReturns401() throws Exception {
+        assertInvalidClaims("-1", writer.getEmail());
+    }
+
+    // 18. Long 범위를 초과한 회원 ID 거부
+    @Test
+    void overflowingMemberIdReturns401() throws Exception {
+        assertInvalidClaims("9223372036854775808", writer.getEmail());
+    }
+
+    // 19. 회원 ID가 누락된 JWT 거부
+    @Test
+    void missingSubjectReturns401() throws Exception {
+        assertInvalidClaims(null, writer.getEmail());
+    }
+
+    // 20. 이메일이 누락된 JWT 거부
+    @Test
+    void missingEmailReturns401() throws Exception {
+        assertInvalidClaims(writer.getId().toString(), null);
+    }
+
+    // 21. 실제 회원 삭제 이후 기존 JWT 거부
+    @Test
+    void deletedMemberTokenReturns401() throws Exception {
+        // 게시글이나 채팅방이 없는 다른 회원을 사용한다.
+        assertValidHeader(bearerToken(anotherMemberToken));
+        memberRepository.delete(anotherMember);
+        memberRepository.flush();
+
+        // 동일한 JWT라도 회원이 삭제되면 접근할 수 없다.
+        mockMvc.perform(get("/api/posts/{id}", postId)
+                        .header("Authorization", bearerToken(anotherMemberToken)))
+                .andExpect(status().isUnauthorized());
+    }
+
+    // 22. 비인증 채팅방 목록 조회 차단
+    @Test
+    void chatRoomsWithoutTokenReturns401() throws Exception {
+        mockMvc.perform(get("/api/chat/rooms"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    // 23. 정상 JWT로 채팅방 목록 조회
+    @Test
+    void chatRoomsWithTokenReturns200() throws Exception {
+        mockMvc.perform(get("/api/chat/rooms")
+                        .header("Authorization", bearerToken(writerToken)))
+                .andExpect(status().isOk());
+    }
+
+    // 24. 비인증 채팅 이미지 저장 경로 직접 접근 차단
+    @Test
+    void directChatImageWithoutTokenReturns401() throws Exception {
+        mockMvc.perform(get("/uploads/chat/test.png"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    // 25. 정상 JWT가 있어도 채팅 이미지 저장 경로 직접 접근 차단
+    @Test
+    void directChatImageWithTokenReturns403() throws Exception {
+        mockMvc.perform(get("/uploads/chat/test.png")
+                        .header("Authorization", bearerToken(writerToken)))
+                .andExpect(status().isForbidden());
+    }
+
+    // 26. Swagger API 문서 공개 접근 확인
+    @Test
+    void swaggerWithoutTokenReturns200() throws Exception {
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk());
+    }
+
+    // 27. JWT 없이 정상 로그인 가능
+    @Test
+    void loginWithoutTokenReturns200() throws Exception {
+        mockMvc.perform(post("/api/members/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                    "email": "writer@test.com",
+                                    "password": "password123"
+                                }
+                                """))
+                .andExpect(status().isOk());
+    }
+
+    // 28. 잘못된 JWT의 기존 JSON 응답 형식 유지 확인
+    @Test
+    void invalidTokenReturnsExpectedJson() throws Exception {
+        mockMvc.perform(get("/api/posts/{id}", postId)
+                        .header("Authorization", bearerToken(createInvalidToken())))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.status").value(401))
+                .andExpect(jsonPath("$.message").value("유효하지 않거나 만료된 토큰입니다."));
+    }
+
+    // 29. 인증 정보가 다음 비인증 요청에 남지 않는지 확인
+    @Test
+    void authenticationDoesNotLeakToNextRequest() throws Exception {
+        assertValidHeader(bearerToken(writerToken));
+        mockMvc.perform(get("/api/posts/{id}", postId))
+                .andExpect(status().isUnauthorized());
+    }
 }
