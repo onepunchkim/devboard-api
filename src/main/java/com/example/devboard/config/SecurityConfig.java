@@ -34,7 +34,7 @@ public class SecurityConfig {
     @Bean
     public PasswordEncoder passwordEncoder() {
 
-        // 회원 비밀번호를 BCrypt 방식으로 암호화
+        // 회원 비밀번호를 BCrypt 방식으로 암호화한다.
         return new BCryptPasswordEncoder();
     }
 
@@ -45,32 +45,51 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
 
-        CorsConfiguration configuration = new CorsConfiguration();
+        CorsConfiguration configuration =
+                new CorsConfiguration();
 
-        // 프론트엔드 개발 서버 주소
+        // 허용할 프론트엔드 개발 서버 주소
         configuration.setAllowedOrigins(
                 List.of("http://localhost:5173")
         );
 
         // 허용할 HTTP 메서드
         configuration.setAllowedMethods(
-                List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+                List.of(
+                        "GET",
+                        "HEAD",
+                        "POST",
+                        "PUT",
+                        "PATCH",
+                        "DELETE",
+                        "OPTIONS"
+                )
         );
 
         // 허용할 요청 헤더
         configuration.setAllowedHeaders(
-                List.of("Authorization", "Content-Type", "Accept")
+                List.of(
+                        "Authorization",
+                        "Content-Type",
+                        "Accept"
+                )
         );
 
         // JWT를 Authorization 헤더로 전달하므로
-        // 쿠키 기반 인증 정보는 사용하지 않음
+        // 쿠키 기반 인증 정보는 사용하지 않는다.
         configuration.setAllowCredentials(false);
 
-        // 모든 경로에 CORS 설정 적용
+        // CORS 사전 요청 결과를 최대 3600초 동안 캐싱한다.
+        configuration.setMaxAge(3600L);
+
+        // 모든 경로에 CORS 설정을 적용한다.
         UrlBasedCorsConfigurationSource source =
                 new UrlBasedCorsConfigurationSource();
 
-        source.registerCorsConfiguration("/**", configuration);
+        source.registerCorsConfiguration(
+                "/**",
+                configuration
+        );
 
         return source;
     }
@@ -85,7 +104,7 @@ public class SecurityConfig {
             MemberRepository memberRepository
     ) {
 
-        // JWT 검증과 회원 존재 여부를 확인하는 필터
+        // JWT 유효성과 회원 존재 여부를 검증하는 필터
         return new JwtAuthenticationFilter(
                 jwtService,
                 memberRepository
@@ -99,14 +118,19 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
-            JwtAuthenticationFilter jwtAuthenticationFilter
+            JwtAuthenticationFilter jwtAuthenticationFilter,
+            CorsConfigurationSource corsConfigurationSource
     ) throws Exception {
 
         http
-                // CORS 설정 활성화
-                .cors(cors -> {})
 
-                // JWT 기반 REST API이므로 CSRF 비활성화
+                // 등록한 CORS 설정을 명시적으로 적용한다.
+                .cors(cors -> cors.configurationSource(
+                        corsConfigurationSource
+                ))
+
+                // Authorization 헤더 기반 JWT 인증을 사용하므로
+                // CSRF 보호를 비활성화한다.
                 .csrf(csrf -> csrf.disable())
 
                 // 세션 기반 로그인 비활성화
@@ -115,9 +139,9 @@ public class SecurityConfig {
                 // HTTP Basic 인증 비활성화
                 .httpBasic(basic -> basic.disable())
 
-                // =====================================================
-                // 인증 및 접근 거부 처리
-                // =====================================================
+                // =================================================
+                // 5. 인증 및 접근 거부 처리
+                // =================================================
 
                 .exceptionHandling(exception -> exception
 
@@ -128,35 +152,56 @@ public class SecurityConfig {
                                 )
                         )
 
-                        // 인증된 사용자에게 권한이 없으면 403
+                        // 인증된 사용자의 접근 권한이 부족하면 403
                         .accessDeniedHandler(
-                                (request, response, accessDeniedException) ->
+                                (request,
+                                 response,
+                                 accessDeniedException) ->
+
                                         response.sendError(
                                                 HttpStatus.FORBIDDEN.value()
                                         )
                         )
                 )
 
-                // =====================================================
-                // 세션 정책
-                // =====================================================
+                // =================================================
+                // 6. 세션 정책
+                // =================================================
 
-                // 서버 세션을 생성하지 않고 JWT로 인증
+                // Spring Security 인증 상태를 세션에 저장하지 않는다.
                 .sessionManagement(session ->
                         session.sessionCreationPolicy(
                                 SessionCreationPolicy.STATELESS
                         )
                 )
 
-                // =====================================================
-                // API 접근 권한 설정
-                // =====================================================
+                // =================================================
+                // 7. API 및 리소스 접근 권한 설정
+                // =================================================
 
                 .authorizeHttpRequests(auth -> auth
 
-                        // -------------------------------------------------
-                        // 정적 리소스 및 Swagger 공개
-                        // -------------------------------------------------
+                        // -----------------------------------------
+                        // 7-1. 채팅 이미지 직접 접근 차단
+                        // -----------------------------------------
+
+                        // 채팅 이미지 파일은 인증 여부와 관계없이
+                        // 저장 경로를 통한 직접 접근을 허용하지 않는다.
+                        //
+                        // 반드시 ChatImageController를 통해
+                        // JWT 인증, 채팅방 참여 권한,
+                        // 이미지 소속 관계를 검증해야 한다.
+                        //
+                        // Spring Security는 먼저 일치하는 규칙을
+                        // 적용하므로 공개 리소스보다 앞에 배치한다.
+                        .requestMatchers(
+                                "/uploads/chat",
+                                "/uploads/chat/**"
+                        ).denyAll()
+
+                        // -----------------------------------------
+                        // 7-2. 정적 리소스 및 Swagger 공개
+                        // -----------------------------------------
 
                         .requestMatchers(
                                 "/",
@@ -175,55 +220,83 @@ public class SecurityConfig {
                                 "/v3/api-docs/**"
                         ).permitAll()
 
-                        // -------------------------------------------------
-                        // 회원가입 및 로그인 공개
-                        // -------------------------------------------------
+                        // -----------------------------------------
+                        // 7-3. 회원가입 및 로그인 공개
+                        // -----------------------------------------
 
+                        // 회원가입과 로그인은 POST 요청만 공개한다.
                         .requestMatchers(
+                                HttpMethod.POST,
                                 "/api/members/signup",
                                 "/api/members/login"
                         ).permitAll()
 
-                        // -------------------------------------------------
-                        // 기존 게시글·댓글·좋아요·채팅 API 보호
-                        // -------------------------------------------------
+                        // -----------------------------------------
+                        // 7-4. 게시글 API 보호
+                        // -----------------------------------------
 
-                        // 게시글 조회도 기존 설정대로 인증 필요
-                        .requestMatchers("/api/posts/**")
-                        .authenticated()
+                        // 게시글 조회, 작성, 수정, 삭제 및
+                        // 게시글 하위 API는 인증이 필요하다.
+                        .requestMatchers(
+                                "/api/posts/**"
+                        ).authenticated()
 
-                        // 댓글 수정 및 삭제 API 보호
-                        .requestMatchers("/api/comments/**")
-                        .authenticated()
+                        // -----------------------------------------
+                        // 7-5. 댓글 API 보호
+                        // -----------------------------------------
 
-                        // 채팅 API 보호
-                        .requestMatchers("/api/chat/**")
-                        .authenticated()
+                        .requestMatchers(
+                                "/api/comments/**"
+                        ).authenticated()
 
-                        // 회원 탈퇴 및 온라인 회원 조회 보호
+                        // -----------------------------------------
+                        // 7-6. 채팅 API 보호
+                        // -----------------------------------------
+
+                        // 채팅방 생성 및 조회
+                        // 채팅 메시지 전송 및 조회
+                        // 채팅 이미지 업로드 및 조회
+                        .requestMatchers(
+                                "/api/chat/**"
+                        ).authenticated()
+
+                        // -----------------------------------------
+                        // 7-7. 회원 관련 API 보호
+                        // -----------------------------------------
+
                         .requestMatchers(
                                 "/api/members/me",
                                 "/api/members/online"
                         ).authenticated()
 
-                        // -------------------------------------------------
-                        // 그 외 API 보호
-                        // -------------------------------------------------
+                        // -----------------------------------------
+                        // 7-8. 그 외 모든 API 보호
+                        // -----------------------------------------
 
-                        // 앞으로 추가하는 모든 API는 기본적으로 인증 필요
-                        .requestMatchers("/api/**")
-                        .authenticated()
+                        // 앞으로 추가되는 API도 기본적으로
+                        // JWT 인증이 필요하도록 설정한다.
+                        .requestMatchers(
+                                "/api/**"
+                        ).authenticated()
 
-                        // API가 아닌 기존 프론트엔드 경로는 공개 유지
+                        // -----------------------------------------
+                        // 7-9. 기존 프론트엔드 경로 유지
+                        // -----------------------------------------
+
+                        // WebSocket 연결 경로와 정적 리소스 설정을
+                        // 모두 확인한 후 denyAll 정책으로 변경할 예정이다.
+                        //
+                        // 현재는 기존 기능과의 호환성을 위해 유지한다.
                         .anyRequest()
                         .permitAll()
                 )
 
-                // =====================================================
-                // JWT 인증 필터 등록
-                // =====================================================
+                // =================================================
+                // 8. JWT 인증 필터 등록
+                // =================================================
 
-                // UsernamePasswordAuthenticationFilter보다 먼저 실행
+                // UsernamePasswordAuthenticationFilter보다
+                // JWT 인증 필터를 먼저 실행한다.
                 .addFilterBefore(
                         jwtAuthenticationFilter,
                         UsernamePasswordAuthenticationFilter.class

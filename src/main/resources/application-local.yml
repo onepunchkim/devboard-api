@@ -8,9 +8,15 @@ spring:
 
   jpa:
     hibernate:
+      # 기존 데이터를 유지하면서 테이블 구조 업데이트
       ddl-auto: update
+
+    # 트랜잭션 종료 이후 영속성 컨텍스트 유지 방지
+    open-in-view: false
+
     properties:
       hibernate:
+        # SQL 가독성 향상
         format_sql: true
 
 # 개발 환경 SQL 로그

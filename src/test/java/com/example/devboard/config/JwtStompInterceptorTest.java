@@ -19,6 +19,11 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
+import com.example.devboard.exception.BusinessException;
+import com.example.devboard.exception.ErrorCode;
+import java.time.Instant;
+import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
 
@@ -69,10 +74,11 @@ class JwtStompInterceptorTest {
     private void stubClaims(String token, String subject, String email) {
         Claims claims = mock(Claims.class);
 
-        // 일부 예외 테스트에서 조회되지 않을 수 있으므로 lenient 사용
-        lenient().when(claims.getSubject()).thenReturn(subject);
-        lenient().when(claims.get("email", String.class)).thenReturn(email);
+        // 모든 Claims 조회는 실제 검증 로직에서 사용된다.
+        when(claims.getSubject()).thenReturn(subject);
+        when(claims.get("email", String.class)).thenReturn(email);
 
+        when(claims.getExpiration()).thenReturn(Date.from(Instant.now().plusSeconds(3600)));
         when(jwtService.extractClaims(token)).thenReturn(claims);
     }
 
@@ -83,6 +89,7 @@ class JwtStompInterceptorTest {
                 StompHeaderAccessor.create(StompCommand.CONNECT);
 
         accessor.addNativeHeader("Authorization", "Bearer valid-token");
+        accessor.setSessionAttributes(new HashMap<>());
 
         stubClaims("valid-token", "1", "test@test.com");
 
@@ -243,10 +250,11 @@ class JwtStompInterceptorTest {
 
         Message<byte[]> message = message(accessor);
 
-        assertThrows(
+        IllegalArgumentException exception = assertThrows(
                 IllegalArgumentException.class,
                 () -> interceptor.preSend(message, channel)
         );
+        assertEquals("회원을 찾을 수 없습니다.", exception.getMessage());
     }
 
     // 9. JWT 이메일과 DB 이메일이 다르면 연결을 거부한다.
@@ -267,10 +275,11 @@ class JwtStompInterceptorTest {
 
         Message<byte[]> message = message(accessor);
 
-        assertThrows(
+        IllegalArgumentException exception = assertThrows(
                 IllegalArgumentException.class,
                 () -> interceptor.preSend(message, channel)
         );
+        assertEquals("JWT 회원 정보가 일치하지 않습니다.", exception.getMessage());
     }
 
     // 10. 인증된 회원이 정상적인 목적지로 메시지를 전송한다.
@@ -280,8 +289,10 @@ class JwtStompInterceptorTest {
                 StompHeaderAccessor.create(StompCommand.SEND);
 
         accessor.setUser(authentication(1L));
+        setExpiration(accessor, Instant.now().plusSeconds(3600));
         accessor.setDestination("/app/chat/rooms/10/messages");
 
+        stubExistingMember();
         Message<byte[]> message = message(accessor);
 
         assertSame(message, interceptor.preSend(message, channel));
@@ -296,8 +307,10 @@ class JwtStompInterceptorTest {
                 StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
 
         accessor.setUser(authentication(1L));
+        setExpiration(accessor, Instant.now().plusSeconds(3600));
         accessor.setDestination("/topic/chat/rooms/10");
 
+        stubExistingMember();
         Message<byte[]> message = message(accessor);
 
         assertSame(message, interceptor.preSend(message, channel));
@@ -356,15 +369,17 @@ class JwtStompInterceptorTest {
                 StompHeaderAccessor.create(StompCommand.SEND);
 
         accessor.setUser(authentication(1L));
+        setExpiration(accessor, Instant.now().plusSeconds(3600));
 
         Message<byte[]> message = message(accessor);
 
-        assertThrows(
+        IllegalArgumentException exception = assertThrows(
                 IllegalArgumentException.class,
                 () -> interceptor.preSend(message, channel)
         );
 
         verifyNoInteractions(chatService);
+        assertEquals("요청 목적지를 확인할 수 없습니다.", exception.getMessage());
     }
 
     // 15. 허용되지 않은 메시지 목적지를 거부한다.
@@ -374,16 +389,18 @@ class JwtStompInterceptorTest {
                 StompHeaderAccessor.create(StompCommand.SEND);
 
         accessor.setUser(authentication(1L));
+        setExpiration(accessor, Instant.now().plusSeconds(3600));
         accessor.setDestination("/app/admin");
 
         Message<byte[]> message = message(accessor);
 
-        assertThrows(
+        IllegalArgumentException exception = assertThrows(
                 IllegalArgumentException.class,
                 () -> interceptor.preSend(message, channel)
         );
 
         verifyNoInteractions(chatService);
+        assertEquals("허용되지 않은 채팅 목적지입니다.", exception.getMessage());
     }
 
     // 16. 허용되지 않은 구독 목적지를 거부한다.
@@ -393,16 +410,18 @@ class JwtStompInterceptorTest {
                 StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
 
         accessor.setUser(authentication(1L));
+        setExpiration(accessor, Instant.now().plusSeconds(3600));
         accessor.setDestination("/topic/admin");
 
         Message<byte[]> message = message(accessor);
 
-        assertThrows(
+        IllegalArgumentException exception = assertThrows(
                 IllegalArgumentException.class,
                 () -> interceptor.preSend(message, channel)
         );
 
         verifyNoInteractions(chatService);
+        assertEquals("허용되지 않은 채팅 목적지입니다.", exception.getMessage());
     }
 
     // 17. 채팅방 참여자가 아니면 메시지 전송을 거부한다.
@@ -412,19 +431,22 @@ class JwtStompInterceptorTest {
                 StompHeaderAccessor.create(StompCommand.SEND);
 
         accessor.setUser(authentication(1L));
+        setExpiration(accessor, Instant.now().plusSeconds(3600));
         accessor.setDestination("/app/chat/rooms/10/messages");
 
-        doThrow(new IllegalArgumentException("채팅방 참여자가 아닙니다."))
+        doThrow(new BusinessException(ErrorCode.CHAT_ROOM_ACCESS_DENIED))
                 .when(chatService)
                 .validateRoomMember(10L, 1L);
 
+        stubExistingMember();
         Message<byte[]> message = message(accessor);
 
-        assertThrows(
-                IllegalArgumentException.class,
+        BusinessException exception = assertThrows(
+                BusinessException.class,
                 () -> interceptor.preSend(message, channel)
         );
 
+        assertEquals(ErrorCode.CHAT_ROOM_ACCESS_DENIED, exception.getErrorCode());
         verify(chatService).validateRoomMember(10L, 1L);
     }
 
@@ -435,19 +457,22 @@ class JwtStompInterceptorTest {
                 StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
 
         accessor.setUser(authentication(1L));
+        setExpiration(accessor, Instant.now().plusSeconds(3600));
         accessor.setDestination("/topic/chat/rooms/10");
 
-        doThrow(new IllegalArgumentException("채팅방 참여자가 아닙니다."))
+        doThrow(new BusinessException(ErrorCode.CHAT_ROOM_ACCESS_DENIED))
                 .when(chatService)
                 .validateRoomMember(10L, 1L);
 
+        stubExistingMember();
         Message<byte[]> message = message(accessor);
 
-        assertThrows(
-                IllegalArgumentException.class,
+        BusinessException exception = assertThrows(
+                BusinessException.class,
                 () -> interceptor.preSend(message, channel)
         );
 
+        assertEquals(ErrorCode.CHAT_ROOM_ACCESS_DENIED, exception.getErrorCode());
         verify(chatService).validateRoomMember(10L, 1L);
     }
 
@@ -461,6 +486,237 @@ class JwtStompInterceptorTest {
 
         assertSame(message, interceptor.preSend(message, channel));
 
+        verifyNoInteractions(jwtService, memberRepository, chatService);
+    }
+
+    // 서버 세션의 JWT 만료 정보를 모방한다.
+    private void setExpiration(StompHeaderAccessor accessor, Instant expiration) {
+        var attributes = new HashMap<String, Object>();
+        attributes.put("devboard.jwt.expiration", expiration);
+        accessor.setSessionAttributes(attributes);
+    }
+
+    // SEND/SUBSCRIBE에서 재조회할 정상 회원을 준비한다.
+    private void stubExistingMember() {
+        Member member = mock(Member.class);
+        when(member.getEmail()).thenReturn("test@test.com");
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(member));
+    }
+
+    private StompHeaderAccessor connectedRequest(StompCommand command, String destination) {
+        StompHeaderAccessor accessor = StompHeaderAccessor.create(command);
+        accessor.setUser(authentication(1L));
+        accessor.setDestination(destination);
+        setExpiration(accessor, Instant.now().plusSeconds(3600));
+        return accessor;
+    }
+
+    private void reject(StompHeaderAccessor accessor, String expectedMessage) {
+        Message<byte[]> request = message(accessor);
+        var exception = assertThrows(IllegalArgumentException.class,
+                () -> interceptor.preSend(request, channel));
+        assertEquals(expectedMessage, exception.getMessage());
+        verifyNoInteractions(chatService);
+    }
+
+    @Test
+    void connect_lowercaseBearer_shouldAllow() {
+        var accessor = StompHeaderAccessor.create(StompCommand.CONNECT);
+        accessor.addNativeHeader("Authorization", "bearer valid-token");
+        accessor.setSessionAttributes(new HashMap<>());
+        stubClaims("valid-token", "1", "test@test.com");
+        Member member = mock(Member.class);
+        when(member.getId()).thenReturn(1L);
+        when(member.getEmail()).thenReturn("test@test.com");
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(member));
+        var request = message(accessor);
+        assertSame(request, interceptor.preSend(request, channel));
+        assertEquals(1L, ((Authentication) accessor.getUser()).getDetails());
+        assertTrue(accessor.getSessionAttributes().get("devboard.jwt.expiration") instanceof Instant);
+    }
+
+    @Test
+    void stomp_validToken_shouldAllow() {
+        var accessor = StompHeaderAccessor.create(StompCommand.STOMP);
+        accessor.addNativeHeader("Authorization", "Bearer valid-token");
+        accessor.setSessionAttributes(new HashMap<>());
+        stubClaims("valid-token", "1", "test@test.com");
+        Member member = mock(Member.class);
+        when(member.getId()).thenReturn(1L);
+        when(member.getEmail()).thenReturn("test@test.com");
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(member));
+        var request = message(accessor);
+        assertSame(request, interceptor.preSend(request, channel));
+        assertEquals(1L, ((Authentication) accessor.getUser()).getDetails());
+        assertTrue(accessor.getSessionAttributes().get("devboard.jwt.expiration") instanceof Instant);
+    }
+
+    @Test
+    void connect_zeroSubject_shouldReject() {
+        var accessor = StompHeaderAccessor.create(StompCommand.CONNECT);
+        accessor.addNativeHeader("Authorization", "Bearer token");
+        stubClaims("token", "0", "test@test.com");
+        reject(accessor, "유효하지 않거나 만료된 JWT입니다.");
+        verifyNoInteractions(memberRepository);
+    }
+
+    @Test
+    void connect_negativeSubject_shouldReject() {
+        var accessor = StompHeaderAccessor.create(StompCommand.CONNECT);
+        accessor.addNativeHeader("Authorization", "Bearer token");
+        stubClaims("token", "-1", "test@test.com");
+        reject(accessor, "유효하지 않거나 만료된 JWT입니다.");
+        verifyNoInteractions(memberRepository);
+    }
+
+    @Test
+    void connect_overflowSubject_shouldReject() {
+        var accessor = StompHeaderAccessor.create(StompCommand.CONNECT);
+        accessor.addNativeHeader("Authorization", "Bearer token");
+        stubClaims("token", "9223372036854775808", "test@test.com");
+        reject(accessor, "유효하지 않거나 만료된 JWT입니다.");
+        verifyNoInteractions(memberRepository);
+    }
+
+    @Test
+    void connect_missingExpiration_shouldReject() {
+        var accessor = StompHeaderAccessor.create(StompCommand.CONNECT);
+        accessor.addNativeHeader("Authorization", "Bearer token");
+        Claims claims = mock(Claims.class);
+        when(claims.getSubject()).thenReturn("1");
+        when(claims.get("email", String.class)).thenReturn("test@test.com");
+        when(claims.getExpiration()).thenReturn(null);
+        when(jwtService.extractClaims("token")).thenReturn(claims);
+        reject(accessor, "유효하지 않거나 만료된 JWT입니다.");
+        verifyNoInteractions(memberRepository);
+    }
+
+    @Test
+    void connect_expiredClaims_shouldReject() {
+        var accessor = StompHeaderAccessor.create(StompCommand.CONNECT);
+        accessor.addNativeHeader("Authorization", "Bearer token");
+        Claims claims = mock(Claims.class);
+        when(claims.getSubject()).thenReturn("1");
+        when(claims.get("email", String.class)).thenReturn("test@test.com");
+        when(claims.getExpiration()).thenReturn(Date.from(Instant.now().minusSeconds(60)));
+        when(jwtService.extractClaims("token")).thenReturn(claims);
+        reject(accessor, "유효하지 않거나 만료된 JWT입니다.");
+        verifyNoInteractions(memberRepository);
+    }
+
+    @Test
+    void request_expiredSession_shouldReject() {
+        var accessor = connectedRequest(StompCommand.SEND, "/app/chat/rooms/10/messages");
+        setExpiration(accessor, Instant.now().minusSeconds(60));
+        reject(accessor, "JWT가 만료되었습니다. 다시 연결해 주세요.");
+        verifyNoInteractions(memberRepository, jwtService);
+    }
+
+    @Test
+    void request_missingExpiration_shouldReject() {
+        var accessor = connectedRequest(StompCommand.SUBSCRIBE, "/topic/chat/rooms/10");
+        accessor.setSessionAttributes(new HashMap<>());
+        reject(accessor, "JWT 만료 정보를 확인할 수 없습니다.");
+        verifyNoInteractions(memberRepository, jwtService);
+    }
+
+    @Test
+    void request_directBroker_shouldReject() {
+        var accessor = connectedRequest(StompCommand.SEND, "/topic/chat/rooms/10");
+
+        reject(accessor, "허용되지 않은 채팅 목적지입니다.");
+        verifyNoInteractions(memberRepository, jwtService);
+    }
+
+    @Test
+    void request_wildcard_shouldReject() {
+        var accessor = connectedRequest(StompCommand.SUBSCRIBE, "/topic/chat/rooms/*");
+
+        reject(accessor, "허용되지 않은 채팅 목적지입니다.");
+        verifyNoInteractions(memberRepository, jwtService);
+    }
+
+    @Test
+    void request_zeroRoom_shouldReject() {
+        var accessor = connectedRequest(StompCommand.SEND, "/app/chat/rooms/0/messages");
+
+        reject(accessor, "허용되지 않은 채팅 목적지입니다.");
+        verifyNoInteractions(memberRepository, jwtService);
+    }
+
+    @Test
+    void request_negativeRoom_shouldReject() {
+        var accessor = connectedRequest(StompCommand.SUBSCRIBE, "/topic/chat/rooms/-1");
+
+        reject(accessor, "허용되지 않은 채팅 목적지입니다.");
+        verifyNoInteractions(memberRepository, jwtService);
+    }
+
+    @Test
+    void request_overflowRoom_shouldReject() {
+        var accessor = connectedRequest(StompCommand.SEND, "/app/chat/rooms/9223372036854775808/messages");
+
+        reject(accessor, "채팅방 ID가 올바르지 않습니다.");
+        verifyNoInteractions(memberRepository, jwtService);
+    }
+
+    @Test
+    void request_zeroMember_shouldReject() {
+        var accessor = connectedRequest(StompCommand.SEND, "/app/chat/rooms/10/messages");
+        accessor.setUser(authentication(0L));
+        reject(accessor, "회원 ID를 확인할 수 없습니다.");
+        verifyNoInteractions(memberRepository, jwtService);
+    }
+
+    @Test
+    void connect_emptyToken_shouldReject() {
+        var accessor = StompHeaderAccessor.create(StompCommand.CONNECT);
+        accessor.addNativeHeader("Authorization", "Bearer ");
+        reject(accessor, "JWT가 비어 있습니다.");
+        verifyNoInteractions(jwtService, memberRepository);
+    }
+
+    @Test
+    void connect_missingSession_shouldReject() {
+        var accessor = StompHeaderAccessor.create(StompCommand.CONNECT);
+        accessor.addNativeHeader("Authorization", "Bearer token");
+        stubClaims("token", "1", "test@test.com");
+        stubExistingMember();
+        reject(accessor, "WebSocket 세션 정보를 확인할 수 없습니다.");
+    }
+
+    @Test
+    void send_deletedMemberAfterConnect_shouldReject() {
+        var accessor = connectedRequest(StompCommand.SEND, "/app/chat/rooms/10/messages");
+        when(memberRepository.findById(1L)).thenReturn(Optional.empty());
+        reject(accessor, "회원을 찾을 수 없습니다.");
+        verify(memberRepository).findById(1L);
+    }
+
+    @Test
+    void subscribe_changedEmail_shouldReject() {
+        var accessor = connectedRequest(StompCommand.SUBSCRIBE, "/topic/chat/rooms/10");
+        Member member = mock(Member.class);
+        when(member.getEmail()).thenReturn("changed@test.com");
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(member));
+        reject(accessor, "JWT 회원 정보가 일치하지 않습니다.");
+    }
+
+    @Test
+    void send_databaseFailure_shouldPropagate() {
+        var accessor = connectedRequest(StompCommand.SEND, "/app/chat/rooms/10/messages");
+        var failure = new IllegalStateException("DB unavailable");
+        when(memberRepository.findById(1L)).thenThrow(failure);
+        var request = message(accessor);
+        assertSame(failure, assertThrows(IllegalStateException.class,
+                () -> interceptor.preSend(request, channel)));
+        verifyNoInteractions(chatService);
+    }
+
+    @Test
+    void unsubscribe_shouldPassThrough() {
+        var request = message(StompHeaderAccessor.create(StompCommand.UNSUBSCRIBE));
+        assertSame(request, interceptor.preSend(request, channel));
         verifyNoInteractions(jwtService, memberRepository, chatService);
     }
 }
