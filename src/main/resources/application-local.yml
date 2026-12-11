@@ -19,6 +19,10 @@ spring:
         # SQL 가독성 향상
         format_sql: true
 
+  # WebSocket 연결 허용 출처 설정
+  websocket:
+    allowed-origins: "${WEBSOCKET_ALLOWED_ORIGINS:http://localhost:*,http://127.0.0.1:*}"
+
 # 개발 환경 SQL 로그
 logging:
   level:
